@@ -397,8 +397,8 @@ defineRoute({ path: "/stories/:id", component: serverRouteComponent(getStory) })
 
 The source is called with **derived** arguments, not a live location — the call's `(function, arguments)` address keys both the query cache and the frame store, so the args name exactly what the route depends on:
 
-- `params`: the params this route's pattern (and its ancestors') declares — never a child's, so a layout does not refetch when a leaf param changes. `defineRoute` checks them against the pattern.
-- `search`: the validated output of the route's [`search` schema](#typed-search-params), only when one is declared. Otherwise `undefined`, and the route never tracks the query string.
+- `params`: the params from the matched prefix through this route — never a child's, so a layout does not refetch when a leaf param changes. `defineRoute` checks them against the pattern.
+- `search`: the validated outputs of the [`search` schemas](#typed-search-params) declared on that same prefix, folded root→leaf. A child's schema never re-keys an ancestor, and without a schema on the prefix the key is absent — the route never tracks the query string.
 
 A route view is route-shaped on purpose — the address stays stable and `defineRoute` can check its params against the pattern — which means it is only callable as a route. When the same server component is also used elsewhere, keep it a plain (non-exported, non-endpoint) function and have the route view call it with `params.id`. The value `serverRouteComponent` returns is a component only so it fits the `component` field; mounting it any other way (through `lazy()`, or by hand) throws, since outside the match there are only merged params to call with.
 
@@ -834,6 +834,8 @@ setSearch({ page: search.page + 1 }); // typed setter
 
 <a href={paths.search({ q: "solid", page: 2 })}>Search</a>; // typed builder
 ```
+
+The schemas of the matched route prefix through the component's level run root→leaf and their outputs fold together, so a parent's `page` is part of both a child page's `useSearchParams` read and a child server route's args — while a child's schema never re-keys its parent.
 
 Without a schema, `useSearchParams()` behaves as before: raw string values, merge-on-set semantics (`''`, `undefined`, and `null` remove keys), navigation-like updates with auto-scrolling disabled.
 

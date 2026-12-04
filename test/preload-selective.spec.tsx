@@ -145,4 +145,49 @@ describe("selective hover preload", () => {
     expect(t.storyFn).toHaveBeenCalledTimes(2);
     t.cleanup();
   });
+
+  test("a server route preloads under the search prefix through its level", async () => {
+    const parent = vi.fn(async (_args: ServerRouteArgs<{}>) => () => <p>list</p>);
+    const child = vi.fn(async (args: ServerRouteArgs<{ id: string }, { page: number }>) => () => (
+      <p>{args.search.page}</p>
+    ));
+    let preload!: ReturnType<typeof usePreloadRoute>;
+    const Router = createRouter({
+      routes: [
+        defineRoute({
+          path: "/list",
+          search: pageSchema,
+          component: serverRouteComponent(query(parent, "list-prefix")),
+          children: [
+            defineRoute({
+              path: "/items/:id",
+              component: serverRouteComponent(query(child, "item-prefix"))
+            })
+          ]
+        }),
+        defineRoute({
+          path: "/",
+          component: () => {
+            preload = usePreloadRoute();
+            return <p>home</p>;
+          }
+        })
+      ],
+      history: memoryHistory("/")
+    });
+    const div = document.createElement("div");
+    document.body.appendChild(div);
+    const dispose = render(() => <Router>{p => p.children}</Router>, div);
+    await settle();
+
+    preload("/list/items/7?page=2", { preloadData: true });
+    expect(parent.mock.calls[0][0]).toEqual({ params: {}, search: { page: 2 } });
+    expect(child.mock.calls[0][0]).toEqual({
+      params: { id: "7" },
+      search: { page: 2 }
+    });
+
+    dispose();
+    div.remove();
+  });
 });

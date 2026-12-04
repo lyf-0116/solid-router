@@ -214,7 +214,7 @@ function runPreloads(
     // the same call (function id + derived args) the client is showing, so
     // the response's region addresses what is mounted.
     const server = serverRouteOf(route.component);
-    server && server.call(serverRouteArgs(route, params, location.query));
+    server && server.call(serverRouteArgs(matches.slice(0, match + 1), location.query));
     route.preload &&
       route.preload({
         params,

@@ -9,11 +9,9 @@ import {
 import { serverRouteArgs, serverRouteArgsEqual, serverRouteOf } from "./serverRouteShared.js";
 import type {
   MaybePreloadableComponent,
-  Params,
-  RouteDescription,
+  RouteDefinition,
   RouteMatch,
   RouterContext,
-  SearchParams,
   TypedPath
 } from "./types.js";
 import { extractSearchParams, mockBase } from "./utils.js";
@@ -51,26 +49,21 @@ export function preloadRoute(router: RouterContext, url: URL, preloadData?: bool
   } catch {}
   const { location } = router;
   const query = extractSearchParams(url);
-  const inputs = (p: Params, q: SearchParams, s: string, r: RouteDescription) => {
-    const a = serverRouteArgs(r, p, q);
-    a.search === undefined && (a.search = s);
-    return a;
-  };
   const prevIntent = setPreloadIntent("preload");
   const prevInPreloadFn = getInPreloadFn();
   try {
-    for (let match in next) {
+    for (let match = 0; match < next.length; match++) {
       const { route, params } = next[match];
       const { preload, component } = route;
       (component as MaybePreloadableComponent | undefined)?.preload?.();
+      const prefix = next.slice(0, match + 1);
+      const args = serverRouteArgs(prefix, query);
       const now = current && current[match];
       const unchanged =
         now &&
         now.route.key === route.key &&
-        serverRouteArgsEqual(
-          inputs(params, query, url.search, route),
-          inputs(now.params, location.query, location.search, route)
-        );
+        serverRouteArgsEqual(args, serverRouteArgs(current!.slice(0, match + 1), location.query)) &&
+        (!!(route.key as RouteDefinition | undefined)?.search || url.search === location.search);
       setInPreloadFn(true);
       preloadData &&
         !unchanged &&
@@ -78,7 +71,7 @@ export function preloadRoute(router: RouterContext, url: URL, preloadData?: bool
           // A server component route's data IS its call: warm the same
           // query entry the render will read, under the same derived args.
           const server = serverRouteOf(component);
-          server && server.call(serverRouteArgs(route, params, query));
+          server && server.call(args);
           preload &&
             preload({
               params,

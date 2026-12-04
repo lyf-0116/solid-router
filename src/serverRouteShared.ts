@@ -1,5 +1,6 @@
 // The light half of server component routes: the brand the router core reads
-// off a route `component`, and the derivation of a route's call arguments.
+// off a route `component`, and the derivation of a route level's call address
+// from the matched prefix through it.
 // Deliberately free of `query`/`dynamicComponent` — routing.ts imports this module,
 // and routing.ts is in every app's eager graph. The heavy half (the helper
 // that builds the branded component) lives in serverRouteComponent.ts and only
@@ -9,7 +10,7 @@ import type { JSX } from "@solidjs/web";
 import type {
   Params,
   RouteDefinition,
-  RouteDescription,
+  RouteMatch,
   RouteSectionProps,
   SearchParams,
   ServerRouteArgs
@@ -41,30 +42,43 @@ export function serverRouteOf(component: unknown): ServerRouteBrand | undefined 
 }
 
 /**
- * Derive a server route's call arguments from a match: the match's params
- * (this route's pattern and its ancestors' — never a child's) and the route's
- * `search` schema output when one is declared. Reads `query` only when a
- * schema exists, so a search-agnostic route never tracks the query string.
+ * Derive a route level's call address from the matched prefix through it:
+ * the prefix's merged params (this route's pattern and its ancestors' — never
+ * a child's) and the `search` schemas declared along that prefix, validated
+ * against the raw query and folded root→leaf. A level without a prefix schema
+ * omits `search` entirely, so a search-agnostic route never tracks the query
+ * string.
+ *
+ * Taking the prefix, rather than a single route or the whole chain, is what
+ * keeps the address stable: a parent schema's output reaches its children,
+ * while a child's schema or params never re-key an ancestor. Rendering,
+ * preloading, and server collection all derive the call from this one place.
  */
 export function serverRouteArgs(
-  route: RouteDescription,
-  params: Params,
+  matches: RouteMatch[],
   query: SearchParams
 ): ServerRouteArgs<Params, unknown> {
-  const schema = (route.key as RouteDefinition | undefined)?.search;
-  if (schema) {
+  const params: Params = {};
+  let search: Record<string, any> | undefined;
+  let hasSchema = false;
+  for (const match of matches) {
+    Object.assign(params, match.params);
+    const schema = (match.route.key as RouteDefinition | undefined)?.search;
+    if (!schema) continue;
+    hasSchema = true;
     const raw = { ...query };
     const outcome = validateSearch(schema, raw);
-    // Issues leave the raw values in place, matching useSearchParams: search
-    // strings are user input, so defaults belong in the schema itself.
-    return { params: { ...params }, search: outcome.issues ? raw : outcome.value };
+    // A failing schema contributes no output (the raw query stands in when no
+    // schema on the prefix succeeds): search strings are user input, so
+    // defaults belong in the schema itself. Successful outputs fold together.
+    if (!outcome.issues) search = Object.assign(search || {}, outcome.value);
   }
-  // No schema: leave the key out rather than carrying `search: undefined` —
-  // the args are sent as plain JSON by default and the runtime's JSON-safety
-  // check rejects explicit `undefined` (#615). Destructuring on the server
-  // reads the same either way, and the args-memo equality treats an absent
-  // key and undefined alike.
-  return { params: { ...params } };
+  // No schema on the prefix: leave the key out rather than carrying
+  // `search: undefined` — the args are sent as plain JSON by default and the
+  // runtime's JSON-safety check rejects explicit `undefined` (#615).
+  // Destructuring on the server reads the same either way, and the args-memo
+  // equality treats an absent key and undefined alike.
+  return hasSchema ? { params, search: search || { ...query } } : { params };
 }
 
 const shallowEqual = (a: any, b: any): boolean =>

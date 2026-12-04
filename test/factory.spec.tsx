@@ -709,6 +709,61 @@ describe("createRouter factory", () => {
       }
     });
 
+    test("typed search stops at the calling route level", async () => {
+      const div = document.createElement("div");
+      document.body.appendChild(div);
+
+      let layoutSearch!: { q: string; page: number };
+      let leafSearch!: { q: string; page: number; tab: string };
+      const tabSchema: StandardSchemaV1<{ tab?: string }, { tab: string }> = {
+        "~standard": {
+          version: 1,
+          vendor: "test",
+          validate: (value: any) => ({ value: { tab: String(value?.tab ?? "") } })
+        }
+      };
+
+      const Router = createRouter({
+        routes: [
+          {
+            path: "/search/:id",
+            search: searchSchema,
+            component: (props: any) => {
+              [layoutSearch] = useSearchParams(Router.paths.search(7));
+              return props.children;
+            },
+            children: [
+              {
+                path: "/",
+                search: tabSchema,
+                component: () => {
+                  [leafSearch] = useSearchParams(Router.paths.search(7));
+                  return <div data-route="search" />;
+                }
+              }
+            ]
+          }
+        ] as const,
+        history: memoryHistory("/search/7?q=solid&tab=x")
+      });
+
+      const dispose = render(() => <Router />, div);
+      try {
+        // The layout's prefix stops at the layout: the leaf's schema is not
+        // part of its address.
+        expect(layoutSearch.q).toBe("solid");
+        expect(layoutSearch.page).toBe(1);
+        expect("tab" in layoutSearch).toBe(false);
+
+        // The leaf's prefix includes the layout, so the parent's output is
+        // folded into its own.
+        expect(leafSearch).toEqual({ q: "solid", page: 1, tab: "x" });
+      } finally {
+        dispose();
+        div.remove();
+      }
+    });
+
     test("exposes reactive link state for custom link components", async () => {
       const div = document.createElement("div");
       document.body.appendChild(div);

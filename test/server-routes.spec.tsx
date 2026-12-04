@@ -215,6 +215,83 @@ describe("server component routes", () => {
     cleanup();
   });
 
+  test("folds ancestor search schemas into a child, stopping at each level", async () => {
+    const parentCalls: ServerRouteArgs<any, any>[] = [];
+    const childCalls: ServerRouteArgs<any, any>[] = [];
+    const parent = serverFunction(async (args: ServerRouteArgs<{}>) => {
+      parentCalls.push(args);
+      return (props: { children?: any }) => <section>{props.children}</section>;
+    });
+    const child = serverFunction(
+      async (args: ServerRouteArgs<{ id: string }, { page: number; tab: string }>) => {
+        childCalls.push(args);
+        return () => <p data-item={args.params.id} data-page={args.search.page} />;
+      }
+    );
+    const tabSchema: StandardSchemaV1<{ tab?: string }, { tab: string }> = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: (value: any) => ({ value: { tab: value?.tab ?? "all" } })
+      }
+    };
+    let navigate!: Navigator;
+    const Router = createRouter({
+      routes: [
+        defineRoute({
+          path: "/list",
+          search: pageSchema,
+          component: serverRouteComponent(query(parent, "parent-search")),
+          children: [
+            defineRoute({
+              path: "/items/:id",
+              search: tabSchema,
+              component: serverRouteComponent(query(child, "child-search"))
+            })
+          ]
+        }),
+        defineRoute({
+          path: "/",
+          component: () => {
+            navigate = useNavigate();
+            return <p>home</p>;
+          }
+        })
+      ],
+      history: memoryHistory("/")
+    });
+
+    const { div, cleanup } = mount(() => (
+      <Router>{props => <Loading fallback="loading">{props.children}</Loading>}</Router>
+    ));
+    await settle();
+    navigate("/list/items/7?page=2&tab=x");
+    await settle(20);
+    expect(parentCalls).toEqual([{ params: {}, search: { page: 2 } }]);
+    expect(childCalls).toEqual([{ params: { id: "7" }, search: { page: 2, tab: "x" } }]);
+
+    // The child's params stay on the child.
+    navigate("/list/items/8?page=2&tab=x");
+    await settle(20);
+    expect(parentCalls).toHaveLength(1);
+    expect(childCalls[1].params).toEqual({ id: "8" });
+
+    // A child-only search schema does not re-key its ancestor either.
+    navigate("/list/items/8?page=2&tab=y");
+    await settle(20);
+    expect(parentCalls).toHaveLength(1);
+    expect(childCalls[2].search).toEqual({ page: 2, tab: "y" });
+
+    // A parent schema output does reach the child.
+    navigate("/list/items/8?page=3&tab=y");
+    await settle(20);
+    expect(parentCalls).toHaveLength(2);
+    expect(parentCalls[1].search).toEqual({ page: 3 });
+    expect(childCalls[3].search).toEqual({ page: 3, tab: "y" });
+    expect(div.querySelector("[data-page]")!.getAttribute("data-page")).toBe("3");
+    cleanup();
+  });
+
   test("a route without a search schema omits the `search` key entirely (#615)", async () => {
     // Args travel as plain JSON by default and the runtime's JSON-safety
     // check rejects explicit `undefined` anywhere in them — `toEqual` can't

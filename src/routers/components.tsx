@@ -144,12 +144,14 @@ export function Routes(props: { routerState: RouterContext; branches: () => Bran
                 const m = routeMatches[i];
                 return m && m.route.key === routeKey ? routeMatches : prev || nextMatches;
               });
+              const matchesThroughLevel = () => matchesAtLevel().slice(0, i + 1);
               next[i] = createRouteContext(
                 props.routerState,
                 next[i - 1] || props.routerState.base,
                 createOutlet(() => routeStates()?.[i + 1]),
                 () => matchesAtLevel()[i],
-                matchesAtLevel
+                matchesAtLevel,
+                matchesThroughLevel
               );
             })
           );
@@ -204,7 +206,7 @@ function dataOnly(event: RequestEvent, routerState: RouterContext, branches: Bra
     const { route, params } = matches[match];
     // a server component route's markup is collected like any query result
     const server = serverRouteOf(route.component);
-    server && server.call(serverRouteArgs(route, params, routerState.location.query));
+    server && server.call(serverRouteArgs(matches.slice(0, match + 1), routerState.location.query));
     route.preload &&
       route.preload({
         params,

@@ -28,9 +28,10 @@
 // Arguments are derived, not read from a live location: the call's
 // `(function, arguments)` address keys the frame store and the query cache,
 // so the args must name precisely what the route depends on. They are the
-// params this route's pattern (with its ancestors') declares — never a
-// child's, so a layout does not refetch when a leaf param changes — and, only
-// when the route declares a `search` schema, its validated output.
+// params and `search` schemas of the matched prefix through this route — never
+// a child's, so a layout does not refetch when a leaf param or schema changes.
+// The schema outputs fold root→this level; a prefix without a schema omits
+// `search` entirely.
 //
 // The router fills exactly one client position: `children`, with the outlet.
 // A server component that takes other client positions — handlers, refs,
@@ -53,12 +54,13 @@ import type {
 
 /**
  * Use a server component as a route (experimental). `source` is a function
- * of the router-derived {@link ServerRouteArgs} — this route's `params`, and
- * `search` when the route declares a schema — resolving to a server
- * component: typically a `"use server"` function wrapped in `query()` or
- * `liveQuery()`, whose key the app names and revalidates. The router mounts
- * the result with the outlet as `children` and calls the same source under
- * preload intent, so link hover and single-flight collection warm it.
+ * of the router-derived {@link ServerRouteArgs} — the params and folded
+ * `search` schema outputs of the matched prefix through this route —
+ * resolving to a server component: typically a `"use server"` function
+ * wrapped in `query()` or `liveQuery()`, whose key the app names and
+ * revalidates. The router mounts the result with the outlet as `children`
+ * and calls the same source under preload intent, so link hover and
+ * single-flight collection warm it.
  *
  * `children` is the only client position the router fills, so the server
  * component may declare no other. One that takes client handlers, refs, or
@@ -77,7 +79,7 @@ export function serverRouteComponent<P extends Params | TypedRouteConfig = Param
 
   // The value is a component only so it fits the `component` field; the
   // router core never calls it — it mounts through the brand, with THIS
-  // level's params and the declared search output. A direct mount (a
+  // level's params and the search prefix through it. A direct mount (a
   // `lazy()` wrapper around the helper, a hand-written `<Route />`) would
   // have only the merged params to call with: the same view under a second
   // address, missing the cache and owning its own frame. Refuse it.

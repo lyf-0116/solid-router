@@ -56,7 +56,6 @@ import {
   scoreRoute,
   mergeSearchString,
   expandOptionals,
-  validateSearch,
   isUnderBase
 } from "./utils.js";
 // Flash-cookie detection/clearing are cookie utilities on the CORE entry
@@ -340,21 +339,18 @@ export function useSearchParams(
   };
   // Passing a paths node opts into schema parsing. The node itself is a
   // type-level reference; the schemas that run come from the currently
-  // matched routes (root→leaf), whose outputs merge over the raw query.
-  // A schema that reports issues is skipped, leaving raw values — search
-  // strings are user input, so defaults belong in the schema itself.
+  // matched prefix through this route level (root→leaf), whose outputs fold
+  // together — the same derivation server routes use for their call args.
+  // A schema that reports issues is skipped; if none on the prefix succeeds,
+  // the raw values stand in — search strings are user input, so defaults
+  // belong in the schema itself.
+  const route = useRoute();
+  const matches = route._matches || router.matches;
   const query = path
     ? createMemoObject(
-        createMemo(() => {
+        createMemo((): Record<string, any> => {
           const raw: Record<string, any> = { ...location.query };
-          let result: Record<string, any> | undefined;
-          for (const match of router.matches()) {
-            const schema = (match.route.key as RouteDefinition).search;
-            if (!schema) continue;
-            const outcome = validateSearch(schema, raw);
-            if (!outcome.issues) result = Object.assign(result || { ...raw }, outcome.value);
-          }
-          return result || raw;
+          return (serverRouteArgs(matches(), raw).search ?? raw) as Record<string, any>;
         })
       )
     : location.query;
@@ -1191,7 +1187,8 @@ export function createRouteContext(
   parent: RouteContext,
   outlet: () => JSX.Element,
   match: () => RouteMatch,
-  matches: () => RouteMatch[] = () => [match()]
+  matches: () => RouteMatch[] = () => [match()],
+  matchesThrough: () => RouteMatch[] = matches
 ): RouteContext {
   const { base, location, wrapParams } = router;
   const { pattern, component, preload } = match().route;
@@ -1218,6 +1215,7 @@ export function createRouteContext(
     pattern,
     params,
     path,
+    _matches: matchesThrough,
     outlet: () => {
       if (!component) return outlet();
       const routeProps = {
@@ -1236,7 +1234,7 @@ export function createRouteContext(
       const server = serverRouteOf(component);
       if (server) {
         const args = createMemo(
-          () => serverRouteArgs(match().route, match().params, location.query),
+          () => serverRouteArgs(matchesThrough(), location.query),
           { equals: serverRouteArgsEqual }
         );
         return server.render(args, routeProps);

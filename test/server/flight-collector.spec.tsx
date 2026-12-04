@@ -7,7 +7,7 @@ import { foldSetCookies } from "@solidjs/web/server-functions/server";
 import { query } from "../../src/data/query.js";
 import { createFlightDataCollector } from "../../src/server.js";
 import { serverRouteComponent } from "../../src/serverRouteComponent.js";
-import type { RouteDefinition } from "../../src/types.js";
+import type { RouteDefinition, StandardSchemaV1 } from "../../src/types.js";
 
 const getNotes = query(async () => ["note-1"], "notes");
 const getUser = query(async () => ({ name: "solid" }), "user");
@@ -283,6 +283,58 @@ describe("createFlightDataCollector (server component routes)", () => {
     expect(key.startsWith("story")).toBe(true);
     expect(calls).toEqual([{ params: { id: "7" }, search: undefined }]);
     expect(typeof (await data[key])).toBe("function");
+  });
+
+  test("collects each level under the search prefix through it", async () => {
+    const pageSchema: StandardSchemaV1<{ page?: string }, { page: number }> = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: (value: any) => ({ value: { page: Number(value?.page) || 1 } })
+      }
+    };
+    const tabSchema: StandardSchemaV1<{ tab?: string }, { tab: string }> = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: (value: any) => ({ value: { tab: String(value?.tab ?? "") } })
+      }
+    };
+    const collected: unknown[] = [];
+    const parent = Object.assign(
+      async (args: unknown) => {
+        collected.push(args);
+        return () => "list markup";
+      },
+      { id: "list#1", [SERVER_FUNCTION_METADATA]: {} }
+    );
+    const child = Object.assign(
+      async (args: unknown) => {
+        collected.push(args);
+        return () => "item markup";
+      },
+      { id: "item#1", [SERVER_FUNCTION_METADATA]: {} }
+    );
+    const collect = createFlightDataCollector({
+      routes: {
+        path: "/list",
+        search: pageSchema,
+        component: serverRouteComponent(query(parent, "list") as any),
+        children: [
+          {
+            path: "/items/:id",
+            search: tabSchema,
+            component: serverRouteComponent(query(child, "item") as any)
+          }
+        ]
+      }
+    });
+    const event = createEvent("http://localhost:3000/list/items/7?page=2&tab=x");
+    await collect(event as any, createOutcome(event) as any);
+    expect(collected).toEqual([
+      { params: {}, search: { page: 2 } },
+      { params: { id: "7" }, search: { page: 2, tab: "x" } }
+    ]);
   });
 });
 

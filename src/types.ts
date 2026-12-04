@@ -197,12 +197,13 @@ export type RouteSectionComponent<T = unknown, P extends Params = Params> =
 
 /**
  * What a server component route is called with (experimental): the params
- * the route's pattern (and its ancestors') declares, plus — only when the
- * route declares a `search` schema — that schema's validated output. Without
- * a schema the `search` key is ABSENT, not `undefined`: the args travel as
- * plain JSON by default, and the runtime's JSON-safety check rejects
- * explicit `undefined` (#615). The type mirrors that — optional exactly when
- * the search type admits undefined, required when a schema narrows it.
+ * from the matched prefix through this route, plus the validated outputs of
+ * the `search` schemas declared on that prefix, folded root→leaf. A child's
+ * schema or params never re-key an ancestor. Without a schema on the prefix
+ * the `search` key is ABSENT, not `undefined`: the args travel as plain JSON
+ * by default, and the runtime's JSON-safety check rejects explicit
+ * `undefined` (#615). The type mirrors that — optional exactly when the
+ * search type admits undefined, required when a schema narrows it.
  */
 export type ServerRouteArgs<P extends Params | TypedRouteConfig = Params, S = undefined> = {
   params: ServerRouteParams<P>;
@@ -454,6 +455,8 @@ export interface RouteContext {
   path: () => string;
   outlet: () => JSX.Element;
   resolvePath(to: string): string | undefined;
+  /** @internal The match prefix through this route level, outermost first. */
+  _matches?: () => RouteMatch[];
 }
 
 export interface RouterUtils {
