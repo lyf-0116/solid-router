@@ -167,12 +167,29 @@ describe("navigation during hydration", () => {
           const positions: Record<number, number> = {};
           for (let d = 0; d < 100; d++) positions[d] = 400;
           window.sessionStorage.setItem("solid-router:scroll", JSON.stringify(positions));
+          let y = 0;
+          Object.defineProperty(window, "scrollY", { configurable: true, get: () => y });
+          // this jsdom window lays nothing out; pretend the document is tall
+          // enough for the saved offsets to be reachable. documentElement
+          // does not exist yet inside beforeParse, so patch the prototype.
+          const elementProto = (window as any).Element.prototype as any;
+          const scrollHeight = Object.getOwnPropertyDescriptor(elementProto, "scrollHeight");
+          Object.defineProperty(elementProto, "scrollHeight", {
+            configurable: true,
+            get(this: Element) {
+              return this === window.document.documentElement
+                ? 100000
+                : scrollHeight?.get?.call(this);
+            }
+          });
           Object.defineProperty(window, "scrollTo", {
             configurable: true,
-            value: (_x: number, y: number) =>
-              void log.push(
-                `scrollTo:${y} shows=${window.document.querySelector("main")?.textContent}`
-              )
+            value: (_x: number, newY: number) => {
+              y = newY;
+              log.push(
+                `scrollTo:${newY} shows=${window.document.querySelector("main")?.textContent}`
+              );
+            }
           });
           // jsdom has no scroll restoration mode; the entry's starts as given
           let mode: ScrollRestoration = options.scrollMode ?? "auto";
@@ -230,6 +247,9 @@ describe("navigation during hydration", () => {
       window.document.dispatchEvent(new window.Event("DOMContentLoaded"));
       window.dispatchEvent(new window.Event("load"));
       await new Promise(resolve => setTimeout(resolve));
+      // scroll restoration re-asserts on an animation frame; this jsdom window
+      // has no rAF, so the module's setTimeout fallback drives it instead
+      await new Promise<void>(resolve => setTimeout(resolve, 25));
       await vi.waitFor(() => expect(app.isHydrationInProgress()).toBe(false));
       await new Promise<void>(resolve => setImmediate(resolve));
     }
@@ -508,9 +528,9 @@ describe("navigation during hydration", () => {
       mark("streamed");
       expect(log).toMatchInlineSnapshot(`
         [
-          "scrollTo:400 shows=Loading...Destination",
           "| shell shows=Loading...Destination hydrating=true",
           "load",
+          "scrollTo:400 shows=Home readyDestination",
           "| streamed shows=Home readyDestination hydrating=false",
         ]
       `);

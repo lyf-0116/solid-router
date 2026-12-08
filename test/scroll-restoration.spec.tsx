@@ -16,6 +16,12 @@ function stubScrolling() {
     window.dispatchEvent(new Event("scroll"));
   });
   window.scrollTo = scrollTo as any;
+  // jsdom lays nothing out, so scrollHeight stays 0 and every offset would be
+  // unreachable; pretend the document is tall enough for the saved positions
+  Object.defineProperty(document.documentElement, "scrollHeight", {
+    configurable: true,
+    get: () => 100000
+  });
   return {
     scrollTo,
     scrollUserTo(newY: number) {
@@ -255,12 +261,13 @@ describe("scroll restoration on a server-rendered arrival", () => {
     }
   });
 
-  test("an entry never handed back gets the router's restore, as before", () => {
+  test("an entry never handed back gets the router's restore, as before", async () => {
     const { scrollTo } = stubScrolling();
     window.history.scrollRestoration = "manual";
     const { restoration, dispose } = arrive(true);
     try {
       restoration.settled();
+      await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
       expect(scrollTo).toHaveBeenCalledWith(0, 800);
     } finally {
       dispose();
@@ -323,5 +330,202 @@ describe("scroll restoration on a server-rendered arrival", () => {
     window.dispatchEvent(new Event("load"));
     await tick();
     expect(window.history.scrollRestoration).toBe("auto");
+  });
+});
+
+// A virtual list makes the document grow frame by frame. These stubs make the
+// frame loop and document height deterministic so the timeline bugs reproduce
+// on every run instead of one in three on a fast machine.
+function stubVirtualScrolling() {
+  let y = 0;
+  let scrollHeight = 0;
+  Object.defineProperty(window, "innerHeight", { configurable: true, value: 0 });
+  Object.defineProperty(window, "scrollY", { configurable: true, get: () => y });
+  const scrollTo = vi.fn((_x: number, newY: number) => {
+    y = newY;
+    window.dispatchEvent(new Event("scroll"));
+  });
+  window.scrollTo = scrollTo as any;
+  Object.defineProperty(document.documentElement, "scrollHeight", {
+    configurable: true,
+    get: () => scrollHeight
+  });
+  // drive the real rAF loop: jsdom schedules frames on timers, so awaiting a
+  // frame is deterministic, and height changes apply before the restoration's
+  // next frame reads them
+  const pump = async (count = 1) => {
+    for (let i = 0; i < count; i++) {
+      await new Promise(resolve => requestAnimationFrame(() => resolve(null)));
+    }
+  };
+  return {
+    scrollTo,
+    pump,
+    setHeight(height: number) {
+      scrollHeight = height;
+    },
+    userScroll(newY: number) {
+      y = newY;
+      window.dispatchEvent(new Event("scroll"));
+    },
+    y: () => y
+  };
+}
+
+describe("scroll restoration with an asynchronously growing document", () => {
+  beforeEach(() => {
+    window.history.replaceState({ _depth: 0 }, "", "/");
+    window.history.scrollRestoration = "manual";
+    sessionStorage.clear();
+  });
+
+  test("re-asserts the offset frame by frame until the virtual list is tall enough", async () => {
+    const scrolling = stubVirtualScrolling();
+    sessionStorage.setItem("solid-router:scroll", JSON.stringify({ 0: 3000 }));
+    const { restoration, dispose } = createRoot(dispose => {
+      const restoration = createScrollRestoration(false);
+      restoration.create();
+      return { restoration, dispose };
+    });
+    try {
+      // the document is still short when the traversal settles
+      scrolling.setHeight(800);
+      restoration.onPop();
+      restoration.settled();
+      await scrolling.pump();
+      expect(scrolling.scrollTo).toHaveBeenLastCalledWith(0, 800);
+
+      // rows arrive over several frames; each one re-asserts the saved offset
+      scrolling.setHeight(1600);
+      await scrolling.pump();
+      expect(scrolling.scrollTo).toHaveBeenLastCalledWith(0, 1600);
+      scrolling.setHeight(2400);
+      await scrolling.pump();
+      expect(scrolling.scrollTo).toHaveBeenLastCalledWith(0, 2400);
+      scrolling.setHeight(4000);
+      await scrolling.pump();
+      expect(scrolling.scrollTo).toHaveBeenLastCalledWith(0, 3000);
+
+      // reached: the loop stops scheduling and leaves no saved-offset damage
+      expect(scrolling.y()).toBe(3000);
+      await scrolling.pump(2);
+      expect(scrolling.scrollTo).toHaveBeenLastCalledWith(0, 3000);
+      expect(JSON.parse(sessionStorage.getItem("solid-router:scroll")!)).toEqual({ 0: 3000 });
+    } finally {
+      dispose();
+    }
+  });
+
+  test("a list that is now shorter settles at the bottom instead of pinning it forever", async () => {
+    const scrolling = stubVirtualScrolling();
+    sessionStorage.setItem("solid-router:scroll", JSON.stringify({ 0: 5000 }));
+    const { restoration, dispose } = createRoot(dispose => {
+      const restoration = createScrollRestoration(false);
+      restoration.create();
+      return { restoration, dispose };
+    });
+    try {
+      scrolling.setHeight(2000);
+      restoration.onPop();
+      restoration.settled();
+      await scrolling.pump();
+      expect(scrolling.y()).toBe(2000);
+      // the document never grows enough; after a few steady frames the job ends
+      for (let i = 0; i < 8; i++) {
+        await scrolling.pump();
+        expect(scrolling.y()).toBe(2000);
+      }
+      // a later growth no longer drags the viewport: the job is done
+      scrolling.setHeight(9000);
+      await scrolling.pump(3);
+      expect(scrolling.y()).toBe(2000);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("a user scroll mid-restoration cancels it and saves where the user went", async () => {
+    const scrolling = stubVirtualScrolling();
+    sessionStorage.setItem("solid-router:scroll", JSON.stringify({ 0: 3000 }));
+    const { restoration, dispose } = createRoot(dispose => {
+      const restoration = createScrollRestoration(false);
+      restoration.create();
+      return { restoration, dispose };
+    });
+    try {
+      scrolling.setHeight(1600);
+      restoration.onPop();
+      restoration.settled();
+      await scrolling.pump();
+      expect(scrolling.y()).toBe(1600);
+
+      // the user grabs the page while the back animation has not landed
+      scrolling.userScroll(400);
+      scrolling.setHeight(4000);
+      await scrolling.pump(3);
+      expect(scrolling.y()).toBe(400);
+      expect(scrolling.scrollTo).toHaveBeenLastCalledWith(0, 1600);
+      expect(JSON.parse(sessionStorage.getItem("solid-router:scroll")!)).toEqual({ 0: 400 });
+
+      // gesture events cancel even before their scroll event arrives
+      restoration.onPop();
+      restoration.settled();
+      expect(scrolling.y()).toBe(400);
+      window.dispatchEvent(new Event("wheel"));
+      scrolling.setHeight(6000);
+      await scrolling.pump(3);
+      expect(scrolling.y()).toBe(400);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("a same-position reload does not scroll a second time once it has landed", async () => {
+    const scrolling = stubVirtualScrolling();
+    const entries = [{ type: "reload" }];
+    const getEntriesByType = performance.getEntriesByType;
+    performance.getEntriesByType = ((type: string) =>
+      type === "navigation" ? entries : []) as any;
+    try {
+      sessionStorage.setItem("solid-router:scroll", JSON.stringify({ 0: 1200 }));
+      scrolling.setHeight(5000);
+      const { restoration, dispose } = createRoot(dispose => {
+        const restoration = createScrollRestoration(false);
+        restoration.create();
+        return { restoration, dispose };
+      });
+      restoration.settled();
+      await scrolling.pump();
+      // one programmatic scroll to the saved offset, and nothing more after it
+      expect(scrolling.scrollTo).toHaveBeenCalledTimes(1);
+      expect(scrolling.scrollTo).toHaveBeenLastCalledWith(0, 1200);
+      await scrolling.pump(3);
+      expect(scrolling.scrollTo).toHaveBeenCalledTimes(1);
+      dispose();
+    } finally {
+      performance.getEntriesByType = getEntriesByType;
+    }
+  });
+
+  test("still reads plain numeric depth maps written by older versions", async () => {
+    const scrolling = stubVirtualScrolling();
+    // legacy record: no schema marker, bare depth -> offset map
+    sessionStorage.setItem("solid-router:scroll", JSON.stringify({ 2: 2750, 5: 100 }));
+    const { restoration, dispose } = createRoot(dispose => {
+      const restoration = createScrollRestoration(false);
+      restoration.create();
+      return { restoration, dispose };
+    });
+    try {
+      window.history.replaceState({ _depth: 2 }, "", "/list");
+      scrolling.setHeight(6000);
+      restoration.onPop();
+      restoration.settled();
+      await scrolling.pump();
+      expect(scrolling.scrollTo).toHaveBeenLastCalledWith(0, 2750);
+      expect(scrolling.y()).toBe(2750);
+    } finally {
+      dispose();
+    }
   });
 });

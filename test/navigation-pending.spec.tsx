@@ -53,6 +53,8 @@ import type { RouterContext } from "../src/types.js";
 const settle = async (ms = 5) => {
   await new Promise<void>(resolve => queueMicrotask(resolve));
   await new Promise(resolve => setTimeout(resolve, ms));
+  // scroll restoration re-asserts on animation frames; let the first one land
+  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
 };
 
 type Gate = {
@@ -100,6 +102,12 @@ function harness(initial = "/", options: Options = {}) {
   };
   let y = 0;
   Object.defineProperty(window, "scrollY", { configurable: true, get: () => y });
+  // jsdom lays nothing out, so scrollHeight is 0 and every saved offset would
+  // be unreachable; pretend the document is tall enough to hold them
+  Object.defineProperty(document.documentElement, "scrollHeight", {
+    configurable: true,
+    get: () => 100000
+  });
   window.scrollTo = ((_x: number, newY: number) => {
     y = newY;
     log.push(`scrollTo:${newY}` + (options.scrollProbe ? ` shows=${shows()}` : ""));
@@ -859,9 +867,9 @@ describe("navigation pending state (characterization, #655)", () => {
           "routing:false",
           "preload:reload:initial",
           "fetch:reload:-",
-          "scrollTo:400",
           "| rendered routing=false at=/slow/reload",
           "| flushed routing=false at=/slow/reload",
+          "scrollTo:400",
           "| settled routing=false at=/slow/reload",
           "| resolved routing=false at=/slow/reload",
         ]
@@ -904,9 +912,9 @@ describe("navigation pending state (characterization, #655)", () => {
         "routing:false",
         "preload:initial:initial",
         "fetch:initial:-",
-        "scrollTo:400 shows=loading",
         "| rendered routing=false at=/slow/initial",
         "| flushed routing=false at=/slow/initial",
+        "scrollTo:400 shows=loading",
         "| settled routing=false at=/slow/initial",
         "| resolved routing=false at=/slow/initial",
       ]
@@ -917,9 +925,9 @@ describe("navigation pending state (characterization, #655)", () => {
     expect(await reloadInto("/lazy", "lazy")).toMatchInlineSnapshot(`
       [
         "routing:false",
-        "scrollTo:400 shows=loading",
         "| rendered routing=false at=/lazy",
         "| flushed routing=false at=/lazy",
+        "scrollTo:400 shows=loading",
         "| settled routing=false at=/lazy",
         "| resolved routing=false at=/lazy",
       ]

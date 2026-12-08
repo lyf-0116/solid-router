@@ -1,9 +1,14 @@
 import { isServer } from "@solidjs/web";
 import type { BeforeLeaveSlot, LocationChange, RouterUtils } from "../types.js";
 
-export function bindEvent(target: EventTarget, type: string, handler: EventListener) {
-  target.addEventListener(type, handler);
-  return () => target.removeEventListener(type, handler);
+export function bindEvent(
+  target: EventTarget,
+  type: string,
+  handler: EventListener,
+  options?: AddEventListenerOptions
+) {
+  target.addEventListener(type, handler, options);
+  return () => target.removeEventListener(type, handler, options);
 }
 
 // Depth stamping supports blocking browser-initiated navigation (back/forward)
